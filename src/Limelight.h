@@ -480,6 +480,13 @@ typedef void(*ConnListenerSetMotionEventState)(uint16_t controllerNumber, uint8_
 #define DS_EFFECT_LEFT_TRIGGER 0x08
 typedef void(*ConnListenerSetAdaptiveTriggers)(uint16_t controllerNumber, uint8_t eventFlags, uint8_t typeLeft, uint8_t typeRight, uint8_t *left, uint8_t *right);
 
+// Apollo Extended native DualSense audio transport. PCM is interleaved signed
+// little-endian 16-bit at 48 kHz. A native USB DualSense consumes four
+// channels: speaker/jack on 1/2 and haptic actuators on 3/4.
+typedef void(*ConnListenerDualSenseAudio)(uint16_t controllerNumber, uint16_t sequence,
+                                         uint16_t frameCount, uint8_t channels,
+                                         uint8_t flags, uint8_t *pcm, uint16_t pcmLength);
+
 // This callback is invoked to set a controller's RGB LED (if present).
 typedef void(*ConnListenerSetControllerLED)(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t b);
 
@@ -497,6 +504,7 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerSetMotionEventState setMotionEventState;
     ConnListenerSetControllerLED setControllerLED;
     ConnListenerSetAdaptiveTriggers setAdaptiveTriggers;
+    ConnListenerDualSenseAudio dualSenseAudio;
 } CONNECTION_LISTENER_CALLBACKS, *PCONNECTION_LISTENER_CALLBACKS;
 
 // Use this function to zero the connection callbacks when allocated on the stack or heap

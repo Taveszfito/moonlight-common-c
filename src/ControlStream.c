@@ -7,6 +7,8 @@
 #define MIN(x, y) ((x) < (y) ? (x) : (y))
 #endif
 
+#define DUALSENSE_AUDIO_MAX_PCM 1152
+
 // NV control stream packet header for TCP
 typedef struct _NVCTL_TCP_PACKET_HEADER {
     unsigned short type;
@@ -83,6 +85,15 @@ typedef struct _QUEUED_ASYNC_CALLBACK {
             uint8_t left[DS_EFFECT_PAYLOAD_SIZE];
             uint8_t right[DS_EFFECT_PAYLOAD_SIZE];
         } dsAdaptiveTrigger;
+        struct {
+            uint16_t controllerNumber;
+            uint16_t sequence;
+            uint16_t frameCount;
+            uint8_t channels;
+            uint8_t flags;
+            uint16_t pcmLength;
+            uint8_t pcm[DUALSENSE_AUDIO_MAX_PCM];
+        } dualSenseAudio;
     } data;
     LINKED_BLOCKING_QUEUE_ENTRY entry;
 } QUEUED_ASYNC_CALLBACK, *PQUEUED_ASYNC_CALLBACK;
@@ -140,6 +151,7 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
 #define IDX_SET_MOTION_EVENT 10
 #define IDX_SET_RGB_LED 11
 #define IDX_DS_ADAPTIVE_TRIGGERS 12
+#define IDX_DUALSENSE_AUDIO 13
 
 #define CONTROL_STREAM_TIMEOUT_SEC 10
 #define CONTROL_STREAM_LINGER_TIMEOUT_SEC 2
@@ -157,6 +169,8 @@ static const short packetTypesGen3[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set Adaptive Triggers (unused)
+    -1,     // DualSense audio (unused)
 };
 static const short packetTypesGen4[] = {
     0x0606, // Request IDR frame
@@ -171,6 +185,8 @@ static const short packetTypesGen4[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set Adaptive Triggers (unused)
+    -1,     // DualSense audio (unused)
 };
 static const short packetTypesGen5[] = {
     0x0305, // Start A
@@ -185,6 +201,8 @@ static const short packetTypesGen5[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set Adaptive Triggers (unused)
+    -1,     // DualSense audio (unused)
 };
 static const short packetTypesGen7[] = {
     0x0305, // Start A
@@ -199,6 +217,8 @@ static const short packetTypesGen7[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set Adaptive Triggers (unused)
+    -1,     // DualSense audio (unused)
 };
 static const short packetTypesGen7Enc[] = {
     0x0302, // Request IDR frame
@@ -214,6 +234,7 @@ static const short packetTypesGen7Enc[] = {
     0x5501, // Set motion event (Sunshine protocol extension)
     0x5502, // Set RGB LED (Sunshine protocol extension)
     0x5503, // Set Adaptive Triggers (Sunshine protocol extension)
+    0x5504, // DualSense quad audio (Apollo Extended protocol extension)
 };
 
 static const char requestIdrFrameGen3[] = { 0, 0 };
@@ -1010,6 +1031,15 @@ static void asyncCallbackThreadFunc(void* context) {
                                                   queuedCb->data.dsAdaptiveTrigger.left,
                                                   queuedCb->data.dsAdaptiveTrigger.right);
             break;
+        case IDX_DUALSENSE_AUDIO:
+            ListenerCallbacks.dualSenseAudio(queuedCb->data.dualSenseAudio.controllerNumber,
+                                             queuedCb->data.dualSenseAudio.sequence,
+                                             queuedCb->data.dualSenseAudio.frameCount,
+                                             queuedCb->data.dualSenseAudio.channels,
+                                             queuedCb->data.dualSenseAudio.flags,
+                                             queuedCb->data.dualSenseAudio.pcm,
+                                             queuedCb->data.dualSenseAudio.pcmLength);
+            break;
         default:
             // Unhandled packet type from queueAsyncCallback()
             LC_ASSERT(false);
@@ -1026,7 +1056,8 @@ static bool needsAsyncCallback(unsigned short packetType) {
            packetType == packetTypes[IDX_SET_MOTION_EVENT] ||
            packetType == packetTypes[IDX_SET_RGB_LED] ||
            packetType == packetTypes[IDX_HDR_INFO] ||
-           packetType == packetTypes[IDX_DS_ADAPTIVE_TRIGGERS];
+           packetType == packetTypes[IDX_DS_ADAPTIVE_TRIGGERS] ||
+           packetType == packetTypes[IDX_DUALSENSE_AUDIO];
 }
 
 static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLength) {
@@ -1086,6 +1117,33 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.left, DS_EFFECT_PAYLOAD_SIZE);
         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.right, DS_EFFECT_PAYLOAD_SIZE);
         queuedCb->typeIndex = IDX_DS_ADAPTIVE_TRIGGERS;
+    }
+    else if (ctlHdr->type == packetTypes[IDX_DUALSENSE_AUDIO]) {
+        // decryptControlMessageToV1() removes the V2 payload-length field
+        // before dispatching packets, so ctlHdr and packetLength use V1 layout.
+        const int fixedPacketLength = (int)sizeof(NVCTL_ENET_PACKET_HEADER_V1) + 8;
+        const uint8_t* payload = (const uint8_t*)ctlHdr + sizeof(NVCTL_ENET_PACKET_HEADER_V1);
+        uint16_t pcmLength;
+        if (packetLength < fixedPacketLength) {
+            free(queuedCb);
+            return;
+        }
+
+        queuedCb->data.dualSenseAudio.controllerNumber = (uint16_t)(payload[0] | (payload[1] << 8));
+        queuedCb->data.dualSenseAudio.sequence = (uint16_t)(payload[2] | (payload[3] << 8));
+        queuedCb->data.dualSenseAudio.frameCount = (uint16_t)(payload[4] | (payload[5] << 8));
+        queuedCb->data.dualSenseAudio.channels = payload[6];
+        queuedCb->data.dualSenseAudio.flags = payload[7];
+        pcmLength = (uint16_t)(packetLength - fixedPacketLength);
+        if (pcmLength > DUALSENSE_AUDIO_MAX_PCM ||
+                pcmLength != queuedCb->data.dualSenseAudio.frameCount *
+                             queuedCb->data.dualSenseAudio.channels * 2) {
+            free(queuedCb);
+            return;
+        }
+        queuedCb->data.dualSenseAudio.pcmLength = pcmLength;
+        memcpy(queuedCb->data.dualSenseAudio.pcm, payload + 8, pcmLength);
+        queuedCb->typeIndex = IDX_DUALSENSE_AUDIO;
     }
     else {
         // Unhandled packet type from needsAsyncCallback()
