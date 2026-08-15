@@ -1020,6 +1020,10 @@ void LiRequestIdrFrame(void);
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
 
+// Sends a custom packet over the encrypted control stream. Only valid while a
+// connection is active. Returns 0 on success and -1 when unavailable or failed.
+int LiSendRawControlStreamPacket(uint16_t packetType, const void* data, int length);
+
 #ifdef __cplusplus
 }
 #endif
